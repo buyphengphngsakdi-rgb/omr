@@ -17,6 +17,12 @@
     <select id="grade"><option value="">ทุกระดับชั้น</option><option value="1">ม.1</option><option value="2">ม.2</option><option value="3">ม.3</option></select>
   </div>
   <div class="card">
+    <b>คะแนนต่อข้อ</b>
+    <div id="ranges"></div>
+    <button type="button" class="alt" id="addRange">+ เพิ่มช่วง</button>
+    <div id="total"></div>
+  </div>
+  <div class="card">
     <input id="quick" placeholder="พิมพ์รวดเดียว เช่น กขคง... หรือ 1234...">
     <p>หรือถ่ายรูปกระดาษเฉลยที่ฝนแล้ว</p>
     <input type="file" id="file" accept="image/*" capture="environment">
@@ -58,6 +64,32 @@ $('quick').oninput = () => {
   key = Array.from({ length: N }, (_, i) => list[i] || ''); paint();
   msg(list.length > N ? 'พิมพ์เกิน ' + N + ' ข้อ โปรดตรวจอีกครั้ง' : '', true);
 };
+function addRange(a, b, p){
+  const row = document.createElement('div'); row.className = 'range';
+  [['จากข้อ', a], ['ถึงข้อ', b], ['ข้อละ', p]].forEach(([label, v]) => {
+    const l = document.createElement('label'), i = document.createElement('input');
+    l.textContent = label; i.type = 'number'; i.min = 0; i.step = label === 'ข้อละ' ? 0.5 : 1; i.inputMode = 'decimal';
+    i.value = v; i.oninput = showTotal; l.append(i); row.append(l);
+  });
+  const del = document.createElement('button'); del.type = 'button'; del.className = 'alt'; del.textContent = '✕';
+  del.onclick = () => { row.remove(); showTotal(); }; row.append(del);
+  $('ranges').append(row);
+}
+function getRules(){
+  return [...document.querySelectorAll('.range')].map(r => { const v = [...r.querySelectorAll('input')].map(i => i.value); return v[0] + '-' + v[1] + '=' + v[2]; }).join(',') || 'ว่าง';
+}
+function setRules(rules){
+  $('ranges').innerHTML = '';
+  (rules || OMR.DEFAULT_RULES).split(',').forEach(p => { const m = p.split(/[-=]/).map(s => s.trim()); addRange(m[0], m[1], m[2]); });
+  showTotal();
+}
+function showTotal(){
+  try { $('total').textContent = 'คะแนนเต็ม ' + OMR.total(OMR.weights(getRules())) + ' คะแนน'; $('total').className = ''; }
+  catch(e){ $('total').textContent = e.message; $('total').className = 'bad'; }
+}
+$('addRange').onclick = () => { addRange('', '', 1); showTotal(); };
+setRules();
+
 function fillList(selected){
   $('list').innerHTML = ''; $('list').add(new Option('+ ข้อสอบใหม่', ''));
   exams.forEach(x => $('list').add(new Option(x.id + ' · ' + x.subject, x.id)));
@@ -73,11 +105,11 @@ $('connect').onclick = async () => {
 $('list').onchange = async () => {
   const id = $('list').value;
   $('quick').value = '';
-  if (!id) { $('exam').value = $('subject').value = $('grade').value = ''; key = Array(N).fill(''); paint(); return; }
+  if (!id) { $('exam').value = $('subject').value = $('grade').value = ''; key = Array(N).fill(''); setRules(); paint(); return; }
   try {
     const x = (await api({ action:'getKey', examId:id })).exam;
     $('exam').value = x.id; $('subject').value = x.subject; $('grade').value = x.grade;
-    key = x.key.map(k => C.includes(k) ? k : ''); paint(); msg('');
+    key = x.key.map(k => C.includes(k) ? k : ''); setRules(x.rules); paint(); msg('');
   } catch(e){ msg(e.message, true); }
 };
 $('file').onchange = () => {
@@ -101,10 +133,11 @@ $('save').onclick = async () => {
   const id = $('exam').value.trim().padStart(2, '0');
   const missing = key.map((k, i) => k ? 0 : i + 1).filter(n => n);
   if (missing.length) return msg('ยังไม่ได้เฉลยข้อ ' + missing.join(', '), true);
+  try { OMR.weights(getRules()); } catch(e){ return msg(e.message, true); }
   if (exams.some(x => x.id === id) && !confirm('ชุด ' + id + ' มีอยู่แล้ว บันทึกทับและคิดคะแนนใหม่หรือไม่')) return;
   try {
     msg('กำลังบันทึก...');
-    const d = await api({ action:'saveKey', examId:$('exam').value.trim(), subject:$('subject').value, grade:$('grade').value, key });
+    const d = await api({ action:'saveKey', examId:$('exam').value.trim(), subject:$('subject').value, grade:$('grade').value, key, rules:getRules() });
     exams = (await api({ action:'init' })).exams; fillList(d.id); $('exam').value = d.id;
     msg('✓ บันทึกเฉลยชุด ' + d.id + ' แล้ว' + (d.rescored ? ' และคิดคะแนนใหม่ ' + d.rescored + ' คน' : ''));
   } catch(e){ msg('บันทึกไม่สำเร็จ: ' + e.message, true); }

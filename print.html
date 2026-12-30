@@ -25,15 +25,17 @@ form{display:block}#paper{background:#fff;border-radius:12px;overflow:hidden;box
 <script src="sheet.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-let exams = [];
+let exams = [], rules = '';
 function draw(){
   const n = $('exam').value.trim();
   const ok = /^\d{1,2}$/.test(n) && Number(n) > 0;
   $('msg').textContent = n && !ok ? 'เลขชุดต้องเป็นตัวเลข 01-99' : '';
-  $('paper').innerHTML = sheetSVG($('subject').value.trim(), ok ? n.padStart(2, '0') : '');
+  $('paper').innerHTML = sheetSVG($('subject').value.trim(), ok ? n.padStart(2, '0') : '', rules);
 }
-$('subject').oninput = $('exam').oninput = draw;
-$('list').onchange = () => { const x = exams[$('list').selectedIndex]; $('subject').value = x.subject; $('exam').value = x.id; draw(); };
+$('subject').oninput = draw;
+// พิมพ์เลขชุดเอง: ใช้ช่วงคะแนนของชุดนั้น ถ้าไม่มีใช้ค่าเริ่มต้น
+$('exam').oninput = () => { const x = exams.find(e => e.id === $('exam').value.trim().padStart(2, '0')); rules = x ? x.rules : ''; draw(); };
+$('list').onchange = () => { const x = exams[$('list').selectedIndex]; $('subject').value = x.subject; $('exam').value = x.id; rules = x.rules; draw(); };
 $('load').onclick = async () => {
   try {
     $('msg').textContent = 'กำลังเชื่อมต่อ...';

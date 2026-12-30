@@ -188,6 +188,33 @@
     return { exam: exam, examFlag: examFlag, code: code, idFlag: idFlag, answers: answers, flags: flags, corners: sheet.corners };
   }
 
-  var api = { layout: L, read: read };
+  var DEFAULT_RULES = '1-20=0.5,21-30=1';
+  // "1-20=0.5,21-30=1" -> คะแนนรายข้อ (ทุกข้อต้องอยู่ในช่วงเดียวพอดี)
+  function weights(rules) {
+    var w = new Array(L.items).fill(0);
+    String(rules || DEFAULT_RULES).split(',').forEach(function (part) {
+      var m = part.match(/^\s*(\d+)\s*-\s*(\d+)\s*=\s*(\d+(?:\.\d+)?)\s*$/);
+      if (!m) throw new Error('รูปแบบช่วงคะแนนไม่ถูกต้อง');
+      var a = +m[1], b = +m[2], p = +m[3];
+      if (a < 1 || b > L.items || a > b || p <= 0 || p > 100) throw new Error('ช่วงข้อหรือคะแนนไม่ถูกต้อง');
+      for (var i = a - 1; i < b; i++) {
+        if (w[i]) throw new Error('ข้อ ' + (i + 1) + ' อยู่ในมากกว่า 1 ช่วง');
+        w[i] = p;
+      }
+    });
+    var miss = w.indexOf(0);
+    if (miss >= 0) throw new Error('ข้อ ' + (miss + 1) + ' ยังไม่ได้กำหนดคะแนน');
+    return w;
+  }
+  function total(w) { return Math.round(w.reduce(function (a, b) { return a + b; }, 0) * 100) / 100; }
+  function describe(rules) {
+    var r = rules || DEFAULT_RULES, sum = total(weights(r));
+    return r.split(',').map(function (p) {
+      var m = p.split(/[-=]/).map(Number);
+      return 'ข้อ ' + m[0] + '–' + m[1] + ' ข้อละ ' + m[2] + ' คะแนน';
+    }).join(' · ') + ' · รวม ' + sum + ' คะแนน';
+  }
+
+  var api = { layout: L, read: read, DEFAULT_RULES: DEFAULT_RULES, weights: weights, total: total, describe: describe };
   if (typeof module !== 'undefined') module.exports = api; else root.OMR = api;
 })(this);

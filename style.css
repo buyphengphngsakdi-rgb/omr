@@ -32,3 +32,6 @@ nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + env(sa
   display:flex;gap:6px;padding:6px;background:rgba(255,255,255,.94);border-radius:20px;box-shadow:0 8px 30px rgba(30,27,57,.18);z-index:5}
 nav a{flex:1;text-align:center;text-decoration:none;color:var(--muted);font-weight:700;padding:10px;border-radius:14px}
 nav a.on{background:var(--soft);color:var(--primary)}
+#ranges .range{display:grid;grid-template-columns:1fr 1fr 1fr 46px;gap:8px;align-items:end;margin-top:8px}
+.range label{font-size:13px;color:var(--muted)}.range input{margin-top:2px;padding:8px}.range button{margin:0;padding:0}
+#total{font-weight:700;text-align:center;margin-top:10px;color:var(--primary)}#total.bad{color:#b91c1c}
