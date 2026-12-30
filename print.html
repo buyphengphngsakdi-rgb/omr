@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>พิมพ์กระดาษคำตอบ</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&display=swap">
+<link rel="stylesheet" href="style.css">
+<style>
+@page{size:A4 landscape;margin:0}
+form{display:block}#paper{background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 8px 24px rgba(49,46,129,.09)}#paper svg{display:block;width:100%;height:auto}
+@media print{header,form,nav{display:none!important}html,body{background:#fff}body{max-width:none;padding:0;margin:0}#paper{margin:0;border-radius:0;box-shadow:none}#paper svg{width:297mm;height:209mm}}
+</style></head><body>
+<header><h1>พิมพ์กระดาษคำตอบ</h1><p>ใส่วิชาและเลขชุดก่อนพิมพ์</p></header>
+<form class="card" onsubmit="return false">
+  <input id="url" placeholder="URL เว็บแอป (ลงท้าย /exec)">
+  <button type="button" id="load">ดึงรายชื่อข้อสอบจากชีต</button>
+  <select id="list" hidden></select>
+  <input id="subject" placeholder="รหัสวิชาและชื่อวิชา เช่น ค21101 คณิตศาสตร์ กลางภาค">
+  <input id="exam" inputmode="numeric" maxlength="2" placeholder="เลขชุด 01-99 (ต้องตรงกับชีตเฉลย)">
+  <button type="button" onclick="print()">พิมพ์ / บันทึกเป็น PDF</button>
+  <div id="msg"></div>
+</form>
+<div id="paper"></div>
+<nav><a href="index.html">📷 สแกน</a><a href="key.html">✏️ เฉลย</a><a href="print.html" class="on">🖨️ พิมพ์</a></nav>
+<script src="omr.js"></script>
+<script src="sheet.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let exams = [];
+function draw(){
+  const n = $('exam').value.trim();
+  const ok = /^\d{1,2}$/.test(n) && Number(n) > 0;
+  $('msg').textContent = n && !ok ? 'เลขชุดต้องเป็นตัวเลข 01-99' : '';
+  $('paper').innerHTML = sheetSVG($('subject').value.trim(), ok ? n.padStart(2, '0') : '');
+}
+$('subject').oninput = $('exam').oninput = draw;
+$('list').onchange = () => { const x = exams[$('list').selectedIndex]; $('subject').value = x.subject; $('exam').value = x.id; draw(); };
+$('load').onclick = async () => {
+  try {
+    $('msg').textContent = 'กำลังเชื่อมต่อ...';
+    const res = await fetch($('url').value.trim(), { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body: JSON.stringify({ action:'init' }) });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.error);
+    try { localStorage.setItem('url', $('url').value.trim()); } catch(e){}
+    exams = d.exams; $('list').innerHTML = '';
+    exams.forEach(x => $('list').add(new Option(x.id + ' · ' + x.subject, x.id)));
+    $('list').hidden = !exams.length;
+    if (exams.length) $('list').onchange(); else $('msg').textContent = 'ยังไม่มีเฉลยในชีต';
+  } catch(e){ $('msg').textContent = 'เชื่อมต่อไม่ได้: ' + e.message; }
+};
+draw();
+try {
+  $('url').value = localStorage.getItem('url') || $('url').value;
+  if ($('url').value) $('load').click();
+} catch(e){}
+</script>
+</body></html>

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ตรวจข้อสอบ 30 ข้อ</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&display=swap">
+<link rel="stylesheet" href="style.css"></head><body>
+<header><h1>ตรวจข้อสอบ</h1><p>สแกนกระดาษคำตอบ 30 ข้อ</p></header>
+
+<div class="card" id="setup">
+  <input id="url" placeholder="URL เว็บแอป (ลงท้าย /exec)" autocomplete="off">
+  <button id="connect">เชื่อมต่อ</button>
+</div>
+
+<div class="card hide" id="work">
+  <select id="exam"></select>
+  <label class="chk"><input type="checkbox" id="auto">บันทึกอัตโนมัติเมื่อไม่มีข้อน่าสงสัย</label>
+  <div class="row"><button id="start">เปิดกล้องสแกน</button><button class="alt" id="stop">ปิดกล้อง</button></div>
+  <label class="chk">หรือเลือก/ถ่ายรูป</label><input type="file" id="file" accept="image/*">
+</div>
+
+<div id="msg"></div>
+<video id="video" class="hide" playsinline muted></video>
+
+<div class="card hide" id="result">
+  <canvas id="view"></canvas>
+  <input id="code" inputmode="numeric" maxlength="4" placeholder="รหัส 4 หลัก (ชั้น ห้อง เลขที่)">
+  <div id="who"></div>
+  <p>ช่องสีเหลืองควรตรวจซ้ำกับกระดาษจริง</p>
+  <div class="ans" id="ans"></div>
+  <div class="row"><button id="save">บันทึกคะแนน</button><button class="alt" id="retry">สแกนใหม่</button></div>
+</div>
+
+<nav><a href="index.html" class="on">📷 สแกน</a><a href="key.html">✏️ เฉลย</a><a href="print.html">🖨️ พิมพ์</a></nav>
+<script src="omr.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const store = { get(k){ try { return localStorage.getItem(k) || ''; } catch(e){ return ''; } },
+                set(k,v){ try { localStorage.setItem(k,v); } catch(e){} } };
+let students = {}, stream = null, timer = null, last = '', lastSaved = '', busy = false;
+const work = document.createElement('canvas');
+$('url').value = store.get('url');
+
+function msg(t, bad){ $('msg').textContent = t; $('msg').style.color = bad ? '#b91c1c' : '#166534'; }
+
+async function api(data){
+  // ส่งเป็น text/plain เพื่อให้ Apps Script รับได้โดยไม่ติด CORS preflight
+  const res = await fetch($('url').value.trim(), { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
+    body: JSON.stringify(data) });
+  const out = await res.json();
+  if (!out.ok) throw new Error(out.error);
+  return out;
+}
+
+$('connect').onclick = async () => {
+  try {
+    msg('กำลังเชื่อมต่อ...');
+    const d = await api({ action:'init' });
+    students = d.students; store.set('url', $('url').value.trim());
+    $('exam').innerHTML = '';
+    d.exams.forEach(x => $('exam').add(new Option(x.id + ' · ' + x.subject + (x.grade ? ' (ม.' + x.grade + ')' : ''), x.id)));
+    $('setup').classList.add('hide'); $('work').classList.remove('hide');
+    msg(d.exams.length ? 'เลือกข้อสอบแล้วเริ่มสแกน' : 'ยังไม่มีเฉลยในชีต', !d.exams.length);
+  } catch(e){ msg('เชื่อมต่อไม่ได้: ' + e.message, true); }
+};
+
+function grab(source, w, h){
+  const s = Math.min(1, 1280 / Math.max(w, h));
+  work.width = Math.round(w * s); work.height = Math.round(h * s);
+  const c = work.getContext('2d', { willReadFrequently:true });
+  c.drawImage(source, 0, 0, work.width, work.height);
+  const r = OMR.read(c.getImageData(0, 0, work.width, work.height).data, work.width, work.height);
+  // ต้องอ่านรหัสได้อย่างน้อยบางหลัก กันการจับภาพที่ไม่ใช่กระดาษคำตอบ
+  return r && r.code !== '????' ? r : null;
+}
+
+function stopCamera(){
+  clearTimeout(timer);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; $('video').classList.add('hide');
+}
+
+async function startCamera(){
+  stopCamera(); $('result').classList.add('hide'); last = '';
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment', width:{ideal:1920}, height:{ideal:1080} } });
+    $('video').srcObject = stream; $('video').classList.remove('hide'); await $('video').play();
+    msg('ให้เห็นสี่เหลี่ยมดำครบทั้ง 4 มุม (เห็นทีละครึ่งแผ่น)');
+    loop();
+  } catch(e){ msg('เปิดกล้องไม่ได้: ' + e.message, true); }
+}
+
+function loop(){
+  if (!stream) return;
+  const v = $('video'), r = v.videoWidth ? grab(v, v.videoWidth, v.videoHeight) : null;
+  const sig = r ? signature(r) : '';
+  // อ่านได้ตรงกัน 2 ครั้งติดจึงยอมรับ และไม่รับแผ่นที่เพิ่งบันทึกซ้ำ
+  if (r && sig === last && sig !== lastSaved) { stopCamera(); show(r); return; }
+  last = sig;
+  timer = setTimeout(loop, 250);
+}
+
+function signature(r){ return (r.exam || $('exam').value) + '|' + r.code + r.answers.join(','); }
+
+function show(r){
+  if (navigator.vibrate) navigator.vibrate(80);
+  const view = $('view'), c = view.getContext('2d');
+  view.width = work.width; view.height = work.height; c.drawImage(work, 0, 0);
+  c.strokeStyle = '#22c55e'; c.lineWidth = 4; c.beginPath();
+  r.corners.forEach((p,i) => i ? c.lineTo(p[0],p[1]) : c.moveTo(p[0],p[1])); c.closePath(); c.stroke();
+  // เลขชุดบนกระดาษเป็นตัวเลือกข้อสอบให้เอง
+  const found = [...$('exam').options].some(o => o.value === r.exam);
+  if (found) $('exam').value = r.exam;
+  const examProblem = r.examFlag || (r.exam && !found);
+  $('code').value = r.code;
+  $('ans').innerHTML = '';
+  r.answers.forEach((a,i) => {
+    const lab = document.createElement('label'), n = document.createElement('span'), s = document.createElement('select');
+    n.textContent = i + 1;
+    ['', ...OMR.layout.choices].forEach(v => s.add(new Option(v || '-', v)));
+    s.value = a; lab.title = r.flags[i];
+    if (r.flags[i]) lab.className = 'flag';
+    lab.append(n, s); $('ans').append(lab);
+  });
+  $('result').classList.remove('hide');
+  showName();
+  lastRead = signature(r);
+  const clean = !examProblem && !r.idFlag && !r.flags.some(f => f) && students[r.code];
+  const label = $('exam').selectedOptions[0] ? $('exam').selectedOptions[0].text : '';
+  msg(examProblem ? 'อ่านเลขชุดไม่ได้หรือไม่พบในชีตเฉลย โปรดเลือกข้อสอบเอง'
+      : (clean ? 'อ่านได้ชัดเจน: ' : 'โปรดตรวจรหัสและข้อสีเหลือง: ') + label, !clean);
+  if (clean && $('auto').checked) save();
+}
+let lastRead = '';
+
+function showName(){
+  const c = $('code').value;
+  $('who').textContent = /^[1-3][1-3]\d\d$/.test(c)
+    ? 'ม.' + c[0] + '/' + c[1] + ' เลขที่ ' + Number(c.slice(2)) + (students[c] ? ' · ' + students[c] : '')
+    : 'รหัสยังไม่ครบ แก้ไขได้ในช่องด้านบน';
+}
+$('code').oninput = showName;
+
+async function save(){
+  if (busy) return; busy = true;
+  const wasCamera = !$('file').value;
+  try {
+    msg('กำลังบันทึก...');
+    const d = await api({ action:'save', examId:$('exam').value, code:$('code').value,
+                          answers:[...$('ans').querySelectorAll('select')].map(s => s.value) });
+    lastSaved = lastRead;
+    const text = (d.name || $('who').textContent) + ' ได้ ' + d.score + '/' + d.full + (d.replaced ? ' (บันทึกทับของเดิม)' : '');
+    $('result').classList.add('hide'); $('file').value = '';
+    if (wasCamera) { await startCamera(); }
+    msg('✓ ' + text);
+    if (!wasCamera) msg('✓ ' + text + ' — กดเปิดกล้องเพื่อตรวจคนต่อไป');
+  } catch(e){ msg('บันทึกไม่สำเร็จ: ' + e.message, true); }
+  finally { busy = false; }
+}
+
+$('save').onclick = () => save();
+$('start').onclick = startCamera;
+$('retry').onclick = () => { lastSaved = ''; $('file').value = ''; startCamera(); };
+$('stop').onclick = () => { stopCamera(); msg(''); };
+$('file').onchange = () => {
+  const f = $('file').files[0]; if (!f) return;
+  stopCamera();
+  const img = new Image();
+  img.onload = () => {
+    const r = grab(img, img.naturalWidth, img.naturalHeight);
+    URL.revokeObjectURL(img.src);
+    if (r) show(r); else { $('result').classList.add('hide'); msg('อ่านไม่ได้ ถ่ายใหม่ให้เห็นครบ 4 มุมและแสงสม่ำเสมอ', true); }
+  };
+  img.src = URL.createObjectURL(f);
+};
+try {
+  $('url').value = localStorage.getItem('url') || $('url').value;
+  if ($('url').value) $('connect').click();
+} catch(e){}
+</script>
+</body></html>

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>กรอกเฉลย</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&display=swap">
+<link rel="stylesheet" href="style.css"></head><body>
+<header><h1>กรอกเฉลย</h1><p>แตะเลือก พิมพ์ หรือถ่ายรูปกระดาษเฉลย</p></header>
+<div class="card" id="setup">
+  <input id="url" placeholder="URL เว็บแอป (ลงท้าย /exec)">
+  <button id="connect">เชื่อมต่อ</button>
+</div>
+<div id="work" class="hide">
+  <div class="card">
+    <select id="list"></select>
+    <input id="exam" inputmode="numeric" maxlength="2" placeholder="เลขชุด 01-99">
+    <input id="subject" placeholder="รหัสวิชาและชื่อวิชา">
+    <select id="grade"><option value="">ทุกระดับชั้น</option><option value="1">ม.1</option><option value="2">ม.2</option><option value="3">ม.3</option></select>
+  </div>
+  <div class="card">
+    <input id="quick" placeholder="พิมพ์รวดเดียว เช่น กขคง... หรือ 1234...">
+    <p>หรือถ่ายรูปกระดาษเฉลยที่ฝนแล้ว</p>
+    <input type="file" id="file" accept="image/*" capture="environment">
+  </div>
+  <div class="card" id="grid"></div>
+  <button id="save">บันทึกเฉลย</button>
+</div>
+<div id="msg"></div>
+<nav><a href="index.html">📷 สแกน</a><a href="key.html" class="on">✏️ เฉลย</a><a href="print.html">🖨️ พิมพ์</a></nav>
+<script src="omr.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const C = OMR.layout.choices, N = OMR.layout.items;
+let key = Array(N).fill(''), exams = [];
+function msg(t, bad){ $('msg').textContent = t; $('msg').style.color = bad ? '#b91c1c' : '#166534'; }
+async function api(data){
+  const res = await fetch($('url').value.trim(), { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
+    body: JSON.stringify(data) });
+  const d = await res.json();
+  if (!d.ok) throw new Error(d.error);
+    try { localStorage.setItem('url', $('url').value.trim()); } catch(e){}
+  return d;
+}
+function paint(){
+  document.querySelectorAll('.q').forEach((row, q) =>
+    row.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', key[q] === C[i])));
+  $('save').textContent = 'บันทึกเฉลย (' + key.filter(k => k).length + '/' + N + ' ข้อ)';
+}
+for (let q = 0; q < N; q++) {
+  const row = document.createElement('div'), n = document.createElement('b');
+  row.className = 'q'; n.textContent = q + 1; row.append(n);
+  C.forEach(c => { const b = document.createElement('button'); b.type = 'button'; b.textContent = c;
+    b.onclick = () => { key[q] = c; paint(); }; row.append(b); });
+  $('grid').append(row);
+}
+$('quick').oninput = () => {
+  const map = { '1':'ก', '2':'ข', '3':'ค', '4':'ง' };
+  const list = [...$('quick').value].map(ch => map[ch] || ch).filter(ch => C.includes(ch));
+  key = Array.from({ length: N }, (_, i) => list[i] || ''); paint();
+  msg(list.length > N ? 'พิมพ์เกิน ' + N + ' ข้อ โปรดตรวจอีกครั้ง' : '', true);
+};
+function fillList(selected){
+  $('list').innerHTML = ''; $('list').add(new Option('+ ข้อสอบใหม่', ''));
+  exams.forEach(x => $('list').add(new Option(x.id + ' · ' + x.subject, x.id)));
+  $('list').value = selected || '';
+}
+$('connect').onclick = async () => {
+  try {
+    msg('กำลังเชื่อมต่อ...');
+    exams = (await api({ action:'init' })).exams; fillList();
+    $('setup').classList.add('hide'); $('work').classList.remove('hide'); msg('');
+  } catch(e){ msg('เชื่อมต่อไม่ได้: ' + e.message, true); }
+};
+$('list').onchange = async () => {
+  const id = $('list').value;
+  $('quick').value = '';
+  if (!id) { $('exam').value = $('subject').value = $('grade').value = ''; key = Array(N).fill(''); paint(); return; }
+  try {
+    const x = (await api({ action:'getKey', examId:id })).exam;
+    $('exam').value = x.id; $('subject').value = x.subject; $('grade').value = x.grade;
+    key = x.key.map(k => C.includes(k) ? k : ''); paint(); msg('');
+  } catch(e){ msg(e.message, true); }
+};
+$('file').onchange = () => {
+  const f = $('file').files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    const s = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(img.naturalWidth * s); cv.height = Math.round(img.naturalHeight * s);
+    const c = cv.getContext('2d'); c.drawImage(img, 0, 0, cv.width, cv.height);
+    const r = OMR.read(c.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height);
+    URL.revokeObjectURL(img.src); $('file').value = '';
+    if (!r) return msg('อ่านไม่ได้ ถ่ายใหม่ให้เห็นครบ 4 มุม', true);
+    key = r.answers.slice(); $('quick').value = ''; paint();
+    const check = r.flags.map((f, i) => f ? i + 1 : 0).filter(n => n);
+    msg(check.length ? 'โปรดตรวจข้อ ' + check.join(', ') : 'อ่านเฉลยครบ ตรวจทานแล้วกดบันทึก', check.length > 0);
+  };
+  img.src = URL.createObjectURL(f);
+};
+$('save').onclick = async () => {
+  const id = $('exam').value.trim().padStart(2, '0');
+  const missing = key.map((k, i) => k ? 0 : i + 1).filter(n => n);
+  if (missing.length) return msg('ยังไม่ได้เฉลยข้อ ' + missing.join(', '), true);
+  if (exams.some(x => x.id === id) && !confirm('ชุด ' + id + ' มีอยู่แล้ว บันทึกทับและคิดคะแนนใหม่หรือไม่')) return;
+  try {
+    msg('กำลังบันทึก...');
+    const d = await api({ action:'saveKey', examId:$('exam').value.trim(), subject:$('subject').value, grade:$('grade').value, key });
+    exams = (await api({ action:'init' })).exams; fillList(d.id); $('exam').value = d.id;
+    msg('✓ บันทึกเฉลยชุด ' + d.id + ' แล้ว' + (d.rescored ? ' และคิดคะแนนใหม่ ' + d.rescored + ' คน' : ''));
+  } catch(e){ msg('บันทึกไม่สำเร็จ: ' + e.message, true); }
+};
+paint();
+try {
+  $('url').value = localStorage.getItem('url') || $('url').value;
+  if ($('url').value) $('connect').click();
+} catch(e){}
+</script>
+</body></html>
